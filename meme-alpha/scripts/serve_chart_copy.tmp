@@ -1,0 +1,326 @@
+﻿# scripts/serve_chart.py â€” Live candles + $START sim, B/S markers, auto-training, profit goal
+# Run:  python scripts/serve_chart.py
+# View: http://localhost:8765/?q=pibble&goal=2.99&startcash=10&train=1
+import json
+import time
+import requests
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse, parse_qs
+
+DEX_TOKENS = "https://api.dexscreener.com/latest/dex/tokens/{mint}"
+DEX_SEARCH = "https://api.dexscreener.com/latest/dex/search?q={q}"
+
+HTML = """<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Bot Chart (Live)</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<style>
+  :root{--bg:#0b0f14;--panel:#0f141b;--text:#e6edf3;--muted:#9fb5c6;--grid:#13202c}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+  .wrap{max-width:1200px;margin:24px auto;padding:0 16px}
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .pill{background:#0e1b24;border:1px solid #183041;color:#b9d3e4;padding:4px 8px;border-radius:999px;font-size:12px}
+  .card{background:var(--panel);border:1px solid #14212c;border-radius:14px;padding:12px}
+  h1{font-size:18px;margin:0}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .spacer{flex:1}a{color:#7cc6ff;text-decoration:none}
+  #chart{height:60vh}select{background:#0f1a23;border:1px solid #1b3241;color:#c7d6e2;padding:6px 8px;border-radius:8px}
+  .ok{border-color:#1bd99a!important;color:#c8ffe8!important}.bad{border-color:#ff6b6b!important;color:#ffd1d1!important}
+</style></head><body>
+<div class="wrap">
+  <header class="row">
+    <h1>Bot Candles <span id="sym" class="pill"></span></h1>
+    <span id="mintPill" class="pill"></span>
+    <a id="pair" class="pill" target="_blank" rel="noopener">Open pair â†—</a>
+    <span id="status" class="pill">connectingâ€¦</span>
+    <div class="spacer"></div>
+    <span id="equity" class="pill">$10.00</span>
+    <span id="pnl" class="pill">PnL 0.0%</span>
+    <span id="goal" class="pill">Goal $2.99</span>
+    <label>TF</label>
+    <select id="tf">
+      <option value="5000">5s</option>
+      <option value="15000">15s</option>
+      <option value="60000" selected>1m</option>
+      <option value="300000">5m</option>
+    </select>
+  </header>
+
+  <div class="card">
+    <div id="chart"><canvas id="c"></canvas></div>
+    <div class="pill" id="params">params: â€”</div>
+    <div style="margin-top:8px;color:#9fb5c6;font-size:12px">Strategy: EMA(short/long) cross + momentum + DD stop. Auto-training (if enabled) random-searches params and remembers best per token.</div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-chart-financial@3.3.0/dist/chartjs-chart-financial.min.js"></script>
+<script>
+const q = new URLSearchParams(location.search);
+const mint = q.get("mint") || "";
+const query = q.get("q") || "";
+const(goalUSD = parseFloat(q.get("goal")||"2.99"));
+const startCash = parseFloat(q.get("startcash")||"10");
+const doTrain = q.get("train")==="1";
+document.getElementById('goal').textContent = 'Goal $'+goalUSD.toFixed(2);
+let meta = {symbol:null, pair_url:null, key:null};
+let samples = []; let candles = []; let trades = []; let equity = [];
+let tfMs = 60000, locked = false;  // locked = stop trading after hitting goal
+let best = null;
+
+function saveBest(){
+  if(!meta.symbol || !best) return;
+  localStorage.setItem("bot-best-"+meta.symbol, JSON.stringify(best));
+}
+function loadBest(){
+  if(!meta.symbol) return null;
+  try { return JSON.parse(localStorage.getItem("bot-best-"+meta.symbol)||"null"); } catch(e){ return null; }
+}
+
+function ema(values, period){
+  const k=2/(period+1); let out=[],prev=values[0]??0;
+  for(let i=0;i<values.length;i++){ const v=values[i]; prev=i===0?v:(v-prev)*k+prev; out.push(prev); }
+  return out;
+}
+function pct(a,b){ if(!b) return 0; return (a-b)/b*100; }
+function rnd(min,max){ return Math.random()*(max-min)+min; }
+function pickParams(){
+  if(!doTrain && best) return best;
+  if(best){ // exploit 70% / explore 30%
+    if(Math.random()<0.7) return best;
+  }
+  const p = {
+    emaS: Math.floor(rnd(5,15)),
+    emaL: Math.floor(rnd(12,34)),
+    mom:  rnd(0.5,3.0),
+    dd:   rnd(6,20)
+  };
+  return p;
+}
+function fmt(p){ return `EMA(${p.emaS}/${p.emaL}) mom>${p.mom.toFixed(1)} DD>${p.dd.toFixed(0)}%`; }
+
+function simulate(params){
+  const closes = candles.map(c=>c.c);
+  if(closes.length < Math.max(params.emaL, 25)) return {tr:[], eq:[]};
+  const emaS = ema(closes, params.emaS), emaL = ema(closes, params.emaL);
+  let tr=[], eq=[], cash=startCash, qty=0, entry=null, hitGoal=false;
+  for(let i=1;i<closes.length;i++){
+    const momS = pct(closes[i], closes[Math.max(0,i-params.emaS)]);
+    const crossUp = emaS[i]>emaL[i] && emaS[i-1]<=emaL[i-1];
+    const crossDn = emaS[i]<emaL[i] && emaS[i-1]>=emaL[i-1];
+    const dd = entry ? pct(closes[i], entry.price) : 0;
+
+    if(!locked && qty===0 && crossUp && momS > params.mom){
+      qty = cash/closes[i]; cash=0; entry={i,price:closes[i]};
+      tr.push({x:candles[i].t,y:closes[i],type:'BUY'});
+    }else if(qty>0 && (dd < -params.dd || crossDn || momS<0)){
+      cash = qty*closes[i]; qty=0; entry=null;
+      tr.push({x:candles[i].t,y:closes[i],type:'SELL'});
+    }
+    const e = cash + qty*closes[i];
+    eq.push({x:candles[i].t,y:e});
+    if(!hitGoal && e - startCash >= goalUSD){
+      // take profit & lock
+      if(qty>0){
+        cash = qty*closes[i]; qty=0; entry=null;
+        tr.push({x:candles[i].t,y:closes[i],type:'SELL'});
+      }
+      hitGoal=true; if(!locked) locked=true;
+    }
+  }
+  return {tr:eq.length?tr:[], eq};
+}
+
+let chart;
+const TextBS = { id:'TextBS', afterDatasetsDraw(chart,args){
+  const {ctx,scales:{x,y}}=chart; const ds=chart.data.datasets[1]; if(!ds) return;
+  ctx.save(); ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.font='bold 11px system-ui';
+  ds.data.forEach(p=>{ const X=x.getPixelForValue(p.x), Y=y.getPixelForValue(p.y);
+    ctx.fillStyle=p.type==='BUY'?'#19c37d':'#ff6b6b'; ctx.fillText(p.type==='BUY'?'B':'S', X, Y-10); });
+  ctx.restore();
+}};
+function render(){
+  if(!chart){
+    const ctx=document.getElementById('c').getContext('2d');
+    chart=new Chart(ctx,{type:'candlestick',
+      data:{datasets:[
+        {label:'Price (USD)',data:candles.map(c=>({x:c.t,o:c.o,h:c.h,l:c.l,c:c.c})),yAxisID:'y'},
+        {label:'Signals',type:'scatter',data:trades,parsing:false,yAxisID:'y',pointRadius:4,pointBorderColor:'#0b0f14',
+         pointBackgroundColor:(ct)=>ct.raw?.type==='BUY'?'#19c37d':'#ff6b6b'},
+        {label:'Equity ($)',type:'line',data:equity,parsing:false,yAxisID:'y1',pointRadius:0,tension:0.2}
+      ]},
+      options:{animation:false,maintainAspectRatio:false,
+        scales:{x:{type:'time',grid:{color:'var(--grid)'}},
+                y:{position:'left',grid:{color:'var(--grid)'}},
+                y1:{position:'right',grid:{display:false}}},
+        plugins:{legend:{labels:{color:'#b4d0e5'}}}
+      },plugins:[TextBS]});
+  }else{
+    chart.data.datasets[0].data = candles.map(c=>({x:c.t,o:c.o,h:c.h,l:c.l,c:c.c}));
+    chart.data.datasets[1].data = trades;
+    chart.data.datasets[2].data = equity;
+    chart.update();
+  }
+}
+function rebuildCandles(){
+  if(!samples.length) return;
+  const tf=tfMs; const first=Math.floor(samples[0].t/tf)*tf;
+  let bucket=first,i=0,out=[];
+  while(i<samples.length){
+    let o=null,h=-Infinity,l=Infinity,c=null,ts=bucket;
+    while(i<samples.length && Math.floor(samples[i].t/tf)*tf===bucket){
+      const p=samples[i].price; if(o===null)o=p; h=Math.max(h,p); l=Math.min(l,p); c=p; i++;
+    }
+    if(o===null){ bucket+=tf; continue; }
+    out.push({t:ts,o,h,l,c}); bucket+=tf;
+  }
+  candles = out.slice(-720);
+  // TRAIN / EVAL
+  const candOk = candles.length>=30;
+  if(candOk){
+    // choose params
+    let params = loadBest() || {emaS:8, emaL:21, mom:1.5, dd:12};
+    if(doTrain){
+      const trial = pickParams();
+      const resT = simulate(trial);
+      const resB = simulate(params);
+      const eqT = resT.eq.length ? resT.eq[resT.eq.length-1].y : -1;
+      const eqB = resB.eq.length ? resB.eq[resB.eq.length-1].y : -1;
+      if(eqT > eqB){ params = trial; best = trial; saveBest(); }
+      else best = params;
+    } else {
+      best = params;
+    }
+    // final sim with chosen
+    const res = simulate(best);
+    trades = res.tr; equity = res.eq;
+    const eN = equity.length ? equity[equity.length-1].y : startCash;
+    const pnlPct = (eN-startCash)/startCash*100;
+    const eqEl = document.getElementById('equity');
+    const pnlEl = document.getElementById('pnl');
+    eqEl.textContent = '$'+eN.toFixed(2);
+    pnlEl.textContent = 'PnL '+pnlPct.toFixed(1)+'%';
+    pnlEl.classList.toggle('ok', eN-startCash>=goalUSD);
+    pnlEl.classList.toggle('bad', eN-startCash<0);
+    document.getElementById('params').textContent = 'params: '+fmt(best) + (locked?'  (locked)':'');
+  }
+  render();
+}
+async function poll(){
+  if(!meta.key) return; // waiting for resolve
+  try{
+    const r = await fetch('/api/live?'+meta.key);
+    const j = await r.json();
+    if(j.error) throw new Error(j.error);
+    if(!meta.symbol && j.symbol){ meta.symbol=j.symbol; document.getElementById('sym').textContent=j.symbol||'â€”';
+      const b=loadBest(); if(b){ best=b; }
+    }
+    if(!meta.pair_url && j.pair_url){ meta.pair_url=j.pair_url; const p=document.getElementById('pair'); p.href=j.pair_url; }
+    const t=j.ts, price=parseFloat(j.priceUsd);
+    if(Number.isFinite(price)){
+      samples.push({t,price});
+      const cutoff=t-(6*60*60*1000); while(samples.length && samples[0].t<cutoff) samples.shift();
+      rebuildCandles();
+    }
+    document.getElementById('status').textContent='live @ '+new Date(t).toLocaleTimeString();
+  }catch(e){
+    document.getElementById('status').textContent='disconnected';
+  }
+}
+async function resolve(){
+  const u = new URL(location.href);
+  if(mint){ meta.key='mint='+encodeURIComponent(mint); document.getElementById('mintPill').textContent=mint.slice(0,6)+'â€¦'+mint.slice(-4); return; }
+  if(query){
+    const r = await fetch('/api/search?q='+encodeURIComponent(query));
+    const j = await r.json();
+    if(j.error) { document.getElementById('status').textContent='not found'; return; }
+    meta.key = 'mint='+encodeURIComponent(j.mint);
+    document.getElementById('mintPill').textContent=j.mint.slice(0,6)+'â€¦'+j.mint.slice(-4);
+  }
+}
+resolve().then(()=>{
+  setInterval(poll, 3000);
+});
+document.getElementById('tf').addEventListener('change', e=>{ tfMs=parseInt(e.target.value,10); rebuildCandles(); });
+</script></body></html>
+"""
+
+
+def _best_pair(pairs):
+    if not pairs:
+        return None
+    pairs.sort(key=lambda p: float(
+        (p.get("liquidity") or {}).get("usd") or 0.0), reverse=True)
+    return pairs[0]
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): return
+
+    def _send(self, code, body, ctype="text/html"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        try:
+            u = urlparse(self.path)
+            qs = parse_qs(u.query)
+            if u.path == "/":
+                return self._send(200, HTML.encode(), "text/html")
+            if u.path == "/health":
+                return self._send(200, b"ok", "text/plain")
+            if u.path == "/api/search":
+                term = (qs.get("q") or [""])[0].strip()
+                if not term:
+                    return self._send(400, json.dumps({"error": "q required"}).encode(), "application/json")
+                r = requests.get(DEX_SEARCH.format(q=term), timeout=10)
+                r.raise_for_status()
+                data = r.json()
+                pairs = data.get("pairs") or data.get("data") or []
+                p = _best_pair(pairs)
+                if not p:
+                    return self._send(404, json.dumps({"error": "not found"}).encode(), "application/json")
+                base = (p.get("baseToken") or {})
+                return self._send(200, json.dumps({
+                    "mint": base.get("address") or base.get("addressSol") or base.get("id") or "",
+                    "symbol": base.get("symbol") or "",
+                    "pair_url": p.get("url")
+                }).encode(), "application/json")
+            if u.path == "/api/live":
+                mint = (qs.get("mint") or [""])[0].strip()
+                if not mint:
+                    return self._send(400, json.dumps({"error": "mint required"}).encode(), "application/json")
+                r = requests.get(DEX_TOKENS.format(mint=mint), timeout=10)
+                r.raise_for_status()
+                data = r.json()
+                pairs = data.get("pairs") or data.get("data") or []
+                p = _best_pair(pairs)
+                if not p:
+                    return self._send(404, json.dumps({"error": "pair not found"}).encode(), "application/json")
+                payload = {
+                    "chainId": p.get("chainId"), "pairAddress": p.get("pairAddress"), "dexId": p.get("dexId"),
+                    "pair_url": p.get("url"),
+                    "symbol": (p.get("baseToken") or {}).get("symbol"),
+                    "priceUsd": p.get("priceUsd"),
+                    "txns": p.get("txns", {}), "volume": p.get("volume", {}), "liquidity": p.get("liquidity", {}),
+                    "ts": int(time.time()*1000)
+                }
+                return self._send(200, json.dumps(payload).encode(), "application/json")
+            return self._send(404, b"not found", "text/plain")
+        except Exception as e:
+            return self._send(500, json.dumps({"error": repr(e)}).encode(), "application/json")
+
+
+def main(port=8765):
+    print(
+        f"[viewer] http://localhost:{port}/?q=pibble&goal=2.99&startcash=10&train=1")
+    HTTPServer(("0.0.0.0", port), H).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
+

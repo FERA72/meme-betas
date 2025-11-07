@@ -1,0 +1,8 @@
+# Minimal requirements for Pump.fun profit scanner
+# Only what we actually need - nothing more
+
+# HTTP client for API calls
+aiohttp==3.9.1
+
+# Terminal UI dashboard
+rich==13.7.0

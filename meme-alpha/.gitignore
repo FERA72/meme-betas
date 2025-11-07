@@ -1,0 +1,6 @@
+﻿.venv/
+__pycache__/
+*.pyc
+freshbot.sqlite3
+.env
+chart.log

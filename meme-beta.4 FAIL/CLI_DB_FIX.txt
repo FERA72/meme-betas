@@ -1,0 +1,30 @@
+# cli.py - Update just the cmd_init_db function
+
+def cmd_init_db(args):
+    """Initialize database tables"""
+    print("🗄️  Initializing database...")
+    print("=" * 80)
+    print()
+    
+    try:
+        import asyncio
+        from db.init import init_database
+        
+        # Run database initialization
+        success = asyncio.run(init_database())
+        
+        return 0 if success else 1
+        
+    except ImportError as e:
+        print(f"❌ Error: Missing database module")
+        print(f"   {e}")
+        print()
+        print("Install required package:")
+        print("  pip install asyncpg")
+        return 1
+    
+    except Exception as e:
+        print(f"❌ Database initialization failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return 1

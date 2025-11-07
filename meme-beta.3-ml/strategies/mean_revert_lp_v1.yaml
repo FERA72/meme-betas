@@ -1,0 +1,278 @@
+# STRATEGY: Mean Reversion on LP Growth Stall + Volume Exhaustion
+# Catches bounces when momentum fades but liquidity is still healthy
+
+meta:
+  name: "mean_revert_lp_v1"
+  version: "1.0.0"
+  author: "beta3_ml"
+  description: "Mean reversion play when price pulls back after LP growth stalls, volume dries up, but liquidity remains solid"
+  tags: ["mean_reversion", "contrarian", "lp_analysis", "medium_term"]
+
+feature_defs:
+  # Price action features
+  - name: "pullback_from_high"
+    type: "price_action"
+    params:
+      window: 20  # 20-minute lookback
+    formula: "pct_change(price.close, max(price.high[-20:]))"  # How far from recent high
+    
+  - name: "price_below_vwap"
+    type: "price_action"
+    formula: "price.close < indicators.vwap_20"
+    
+  # Technical indicators
+  - name: "rsi_14"
+    type: "technical"
+    params:
+      window: 14
+      
+  - name: "bb_position"
+    type: "technical"
+    params:
+      window: 20
+    formula: "(price.close - indicators.bb_lower) / (indicators.bb_upper - indicators.bb_lower)"
+    
+  # Volume features - looking for exhaustion
+  - name: "volume_declining"
+    type: "volume"
+    params:
+      window: 10
+    formula: "avg(volume.total[-5:]) < avg(volume.total[-10:-5])"
+    
+  - name: "volume_below_avg"
+    type: "volume"
+    params:
+      window: 30
+    formula: "volume.total < avg(volume.total[-30:]) * 0.6"  # 40% below average
+    
+  - name: "sell_pressure_easing"
+    type: "microstructure"
+    params:
+      window: 5
+    formula: "volume.buy_sell_ratio > avg(volume.buy_sell_ratio[-10:]) * 1.2"  # Buy/sell improving
+    
+  # Liquidity features - must remain healthy
+  - name: "lp_stable"
+    type: "liquidity"
+    params:
+      window: 60
+    formula: "abs(pct_change(liquidity.usd, 60)) < 0.05"  # LP change < 5% in last hour
+    
+  - name: "lp_growth_stalled"
+    type: "liquidity"
+    params:
+      window: 30
+    formula: "pct_change(liquidity.usd, 30) < 0.02"  # LP growth < 2% in 30min (was growing before)
+    
+  - name: "lp_absolute_healthy"
+    type: "liquidity"
+    formula: "liquidity.usd > 10000 and liquidity.fdv_ratio < 50"
+    
+  # Whale activity - looking for accumulation
+  - name: "whale_accumulation"
+    type: "whale"
+    params:
+      window: 10
+    formula: "sum(whale.net_flow[-10:]) > 0 and whale.top5_pct > 0.35"  # Whales buying + hold >35%
+
+signals:
+  # Entry conditions for LONG (mean reversion)
+  entry_long:
+    # Price pulled back but not crashed
+    - condition: "pullback_from_high < -0.12 and pullback_from_high > -0.30"  # 12-30% pullback
+      confidence: 0.8
+      required: true
+      
+    # Oversold on RSI
+    - condition: "rsi_14 < 35"
+      confidence: 0.85
+      required: true
+      
+    # Price near lower Bollinger Band
+    - condition: "bb_position < 0.25"  # In bottom 25% of BB
+      confidence: 0.75
+      required: false
+      
+    # Below VWAP
+    - condition: "price_below_vwap"
+      confidence: 0.7
+      required: false
+      
+    # Volume exhaustion (selling dried up)
+    - condition: "volume_declining and volume_below_avg"
+      confidence: 0.9
+      required: true
+      
+    # Sell pressure easing
+    - condition: "sell_pressure_easing"
+      confidence: 0.8
+      required: false
+      
+    # LP healthy but growth stalled (momentum players left)
+    - condition: "lp_stable and lp_growth_stalled"
+      confidence: 0.85
+      required: true
+      
+    - condition: "lp_absolute_healthy"
+      confidence: 0.9
+      required: true
+      
+    # Whales accumulating
+    - condition: "whale_accumulation"
+      confidence: 0.75
+      required: false
+
+  # Exit conditions for LONG
+  exit_long:
+    # Price recovered to mean/resistance
+    - condition: "price.close > indicators.vwap_20"
+      confidence: 0.8
+      required: false
+      
+    # RSI back to neutral/overbought
+    - condition: "rsi_14 > 60"
+      confidence: 0.75
+      required: false
+      
+    # Volume spiking again (could be distribution)
+    - condition: "volume.total > avg(volume.total[-30:]) * 1.5"
+      confidence: 0.7
+      required: false
+      
+    # Sell pressure returning
+    - condition: "volume.buy_sell_ratio < 0.9"
+      confidence: 0.8
+      required: false
+      
+  # Pre-flight filters
+  filters:
+    - condition: "liquidity.usd > 10000"
+      reason: "Insufficient liquidity"
+      
+    - condition: "liquidity.fdv_ratio < 50"
+      reason: "FDV/Liq ratio too high"
+      
+    # Don't mean-revert on fresh rugs
+    - condition: "liquidity.age_min > 120"  # Pool at least 2 hours old
+      reason: "Pool too young for mean reversion"
+      
+    # Don't catch falling knives
+    - condition: "pullback_from_high > -0.40"  # Not down more than 40%
+      reason: "Pullback too severe (likely rug)"
+      
+    - condition: "not rug_signals.detected"
+      reason: "Rug pull signals detected"
+
+entries:
+  mode: "conservative"  # Wait for confirmation
+  min_confidence: 0.70  # Need 70%+ combined confidence
+  entry_delay: 2  # Wait 2 candles after signal for confirmation
+  max_entries_per_hour: 3  # Max 3 entries per hour (less aggressive)
+  cooldown_after_exit: 300  # 5 minutes before re-entering same mint
+  require_volume_spike: false  # No spike needed (we want exhaustion)
+  require_liquidity_min: 10000
+
+exits:
+  mode: "target"  # Target-based exits (not trailing)
+  
+  # Targets (tighter than momentum strategy)
+  take_profit_pct: 20.0  # Take 20% profit (realistic for mean revert)
+  stop_loss_pct: 10.0  # Stop at 10% loss (wider than momentum)
+  
+  # No trailing stop (not a momentum play)
+  trailing_stop_activation: 0
+  trailing_stop_distance: 0
+  
+  # Time limit (longer hold for mean reversion)
+  max_hold_time: 120  # Max 2 hours (mean reversion takes time)
+  
+  # Use exit signals
+  use_exit_signals: true
+  
+  # Partial exits
+  partial_exits:
+    - target_pct: 10.0  # At 10% gain
+      exit_pct: 40.0  # Exit 40%
+    - target_pct: 15.0  # At 15% gain
+      exit_pct: 50.0  # Exit half of remaining
+
+risk:
+  max_position_size: 0.08  # Max 8% of bankroll per trade (smaller than momentum)
+  max_concurrent_positions: 4  # Max 4 open at once
+  max_daily_loss: 0.15  # Stop if lose 15% in a day
+  max_drawdown: 0.25  # Pause if 25% down from peak
+  max_position_exposure: 0.30  # Max 30% of bankroll at risk total
+  stop_loss_pct: 10.0  # Stop loss percentage
+  
+  min_reward_risk_ratio: 1.5  # Need 1.5:1 R:R minimum (lower than momentum)
+  max_slippage_pct: 1.5  # Max 1.5% slippage (tighter, we're not rushing)
+  
+  min_liquidity_usd: 10000
+  max_impact_pct: 2.0  # Max 2% price impact
+  
+  rug_detection: true
+  circuit_breaker_enabled: true
+
+position_sizing:
+  method: "fixed"  # Fixed sizing for consistency
+  base_size_pct: 0.06  # Base 6% position
+  min_size_pct: 0.03  # Min 3%
+  max_size_pct: 0.08  # Max 8%
+  scale_with_confidence: false  # No scaling (mean revert is more binary)
+
+cooldowns:
+  min_time_between_trades: 120  # 2 minutes between any trades
+  per_mint_cooldown: 300  # 5 minutes before re-entering same mint
+  after_loss_cooldown: 180  # 3 minutes after loss
+  after_stop_loss_cooldown: 600  # 10 minutes after stop loss
+
+slippage:
+  model: "adaptive"  # Adjust based on liquidity
+  adaptive_liquidity_factor: 0.0008  # Lower factor (less urgent)
+  max_allowed_pct: 1.5
+  reject_on_excess: true
+
+execution:
+  order_type: "limit"  # Use limit orders (not rushing)
+  limit_offset_bps: 10  # 0.1% better than mid (patient entry)
+  limit_timeout: 60  # Wait 60 seconds for fill
+  prefer_dex: ["raydium", "orca"]
+  max_hops: 2
+
+eval_metrics:
+  primary: "win_rate"  # Optimize for win rate (mean revert should be high win%)
+  objectives:
+    - metric: "win_rate"
+      weight: 0.4
+      target: 0.65  # Target 65% win rate
+    - metric: "profit_factor"
+      weight: 0.3
+      target: 2.0
+    - metric: "sharpe_ratio"
+      weight: 0.3
+      target: 1.3
+      
+  thresholds:
+    min_sharpe: 1.0
+    max_drawdown: 0.25
+    min_win_rate: 0.60  # Must have 60%+ win rate
+    min_profit_factor: 1.8
+    max_exposure_pct: 0.35
+
+ablation_tests:
+  variants:
+    - name: "no_whale_filter"
+      modify:
+        signals.entry_long:
+          - remove_condition: "whale_accumulation"
+      allocation: 0.15
+      
+    - name: "wider_stops"
+      modify:
+        exits.stop_loss_pct: 12.0
+      allocation: 0.15
+      
+    - name: "immediate_entry"
+      modify:
+        entries.entry_delay: 0
+      allocation: 0.10

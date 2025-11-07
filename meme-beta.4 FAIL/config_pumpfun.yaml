@@ -1,0 +1,190 @@
+# ============================================================================
+# MEME-BETA.4 CONFIGURATION
+# ============================================================================
+# This file controls all system behavior
+# Edit values below to customize the trading strategy
+
+# ============================================================================
+# PUMP.FUN BONDING CURVE SETTINGS (NEW!)
+# ============================================================================
+# Special settings for Pump.fun bonding curve tokens (pre-pool phase)
+pumpfun:
+  # Enable Pump.fun scanner
+  enabled: true                    # Set to false to disable Pump.fun scanning
+  
+  # Curve progress thresholds (0-100%)
+  min_progress_pct: 10             # Don't enter below 10% (too early, no validation)
+  max_progress_pct: 70             # Don't enter above 70% (too late, near graduation)
+  sweet_spot_min: 10               # Sweet spot range: 10-40%
+  sweet_spot_max: 40               # (best risk/reward)
+  
+  # Buyer requirements
+  min_buyers: 30                   # Minimum 30 unique buyers for validation
+  ideal_buyers_min: 50             # Ideal: 50-200 buyers
+  ideal_buyers_max: 200            # Too many buyers = late entry
+  
+  # Holder retention requirements
+  min_retention_pct: 50            # Minimum 50% holder retention (holders/buyers)
+  ideal_retention_pct: 60          # Ideal: 60%+ retention
+  
+  # Momentum requirements
+  min_momentum: 1.0                # Minimum 1.0× momentum (stable buyers)
+  ideal_momentum: 1.5              # Ideal: 1.5× (accelerating)
+  momentum_window_min: 5           # Calculate momentum over 5-minute windows
+  
+  # Position sizing by curve progress (as % of bankroll)
+  aggressive_curve_min: 10         # Aggressive range: 10-30% curve
+  aggressive_curve_max: 30
+  aggressive_position_pct: 0.40    # 40% of bankroll ($20 for $50)
+  
+  moderate_curve_min: 30           # Moderate range: 30-50% curve
+  moderate_curve_max: 50
+  moderate_position_pct: 0.30      # 30% of bankroll ($15 for $50)
+  
+  conservative_curve_min: 50       # Conservative range: 50-70% curve
+  conservative_curve_max: 70
+  conservative_position_pct: 0.20  # 20% of bankroll ($10 for $50)
+  
+  # Adjust position size by retention
+  high_retention_multiplier: 1.0   # >70% retention = full size
+  medium_retention_multiplier: 0.75 # 50-70% retention = 75% size
+  low_retention_multiplier: 0.50   # <50% retention = 50% size (but still enter!)
+  
+  # Exit strategy (curve-based)
+  scale_out_1_curve: 50            # First exit at 50% curve progress
+  scale_out_1_sell_pct: 0.30       # Sell 30% of position
+  
+  scale_out_2_curve: 70            # Second exit at 70% curve progress
+  scale_out_2_sell_pct: 0.40       # Sell 40% of position
+  
+  trail_remaining_pct: 0.30        # Trail final 30%
+  trail_to_graduation: true        # Trail through graduation to Raydium
+  
+  # Graduation handling (when curve hits 100%)
+  exit_before_graduation_pct: 0.70 # Exit 70% before graduation
+  ride_graduation_pct: 0.30        # Ride 30% through graduation
+  graduation_exit_delay_sec: 30    # Exit 30 seconds after graduation
+  max_graduation_hold_min: 60      # Max 60 minutes after graduation
+  
+  # Risk management
+  stop_loss_pct: 0.15              # -15% stop loss (bonding curve volatility)
+  time_stop_minutes: 60            # Exit if stalled for 60 minutes
+  momentum_stop_threshold: 0.8     # Exit if momentum drops below 0.8×
+  
+  # Scoring weights (for ranking Pump.fun tokens)
+  curve_progress_weight: 0.40      # 40% weight on curve position
+  buyer_momentum_weight: 0.30      # 30% weight on momentum
+  retention_weight: 0.20           # 20% weight on retention
+  buyer_count_weight: 0.10         # 10% weight on buyer count
+  
+  # Minimum score to forward
+  min_score: 50                    # Must score 50+ to forward to trader
+  ideal_score: 70                  # 70+ = excellent opportunity
+
+# ============================================================================
+# SCANNER SETTINGS
+# ============================================================================
+scanner:
+  # Which scanners to run
+  run_pumpfun: true                # Run Pump.fun scanner (bonding curve)
+  run_raydium: false               # Run Raydium scanner (traditional pools)
+  
+  # Pump.fun scanner settings
+  pumpfun_poll_interval_sec: 5     # Check every 5 seconds
+  pumpfun_max_tokens_per_batch: 50 # Process up to 50 tokens per scan
+  
+  # Raydium scanner settings
+  raydium_poll_interval_sec: 10    # Check every 10 seconds
+  raydium_max_age_minutes: 5       # Only scan tokens <5 minutes old
+  
+  # General scanner settings
+  max_concurrent_analyses: 5       # Analyze max 5 tokens simultaneously
+  analysis_timeout_sec: 30         # Timeout analysis after 30 seconds
+  retry_failed_analysis: true      # Retry if analysis fails
+  max_retries: 2                   # Max 2 retry attempts
+
+# ============================================================================
+# SAFETY GATES (Adaptive, Not Absolute)
+# ============================================================================
+# Instead of rejecting risky tokens, we grade them and trade smaller positions
+safety:
+  # Liquidity requirements
+  min_lp_full_confidence: 25000    # $25k LP = full confidence, normal position size
+  min_lp_medium_risk: 10000        # $10k-25k LP = medium risk, 40% position
+  min_lp_high_risk: 5000           # $5k-10k LP = high risk, 20% position
+  min_lp_absolute: 2000            # Below $2k = skip (too risky)
+  
+  # NOTE: For Pump.fun tokens, "liquidity" = SOL collected on bonding curve
+  pumpfun_min_sol_collected: 10    # Minimum 10 SOL collected for entry
+  pumpfun_ideal_sol_collected: 25  # Ideal: 25+ SOL collected
+  
+  # LP to Market Cap ratio (healthy range)
+  lp_mc_ratio_min: 0.20            # 20% minimum (below = risky)
+  lp_mc_ratio_ideal_min: 0.25      # 25% ideal minimum
+  lp_mc_ratio_ideal_max: 0.60      # 60% ideal maximum
+  lp_mc_ratio_max: 0.80            # 80% maximum (above = warning)
+  
+  # Token authorities (mint/freeze)
+  require_mint_revoked: false      # Don't require (just warn if active)
+  require_freeze_revoked: false    # Don't require (just warn if active)
+  authority_active_penalty: medium # Penalty level: low/medium/high
+  
+  # Tax and fees
+  max_tax_ideal: 0.05              # 5% tax or less = ideal
+  max_tax_allowed: 0.10            # 10% tax = max allowed for high momentum
+  max_tax_absolute: 0.15           # 15% = too high, skip
+  
+  # Owner/deployer holdings
+  max_owner_pct_ideal: 0.05        # 5% or less = ideal
+  max_owner_pct_warning: 0.10      # 10% = warning
+  max_owner_pct_absolute: 0.20     # 20% = too high, skip
+  
+  # Holder concentration
+  max_top5_pct_ideal: 40           # Top 5 holders own 40% or less = ideal
+  max_top5_pct_warning: 60         # Top 5 holders own 60% = warning
+  max_top5_pct_absolute: 80        # Top 5 holders own 80% = too concentrated
+  
+  # NOTE: For Pump.fun, concentration is less critical (bonding curve prevents rugs)
+  pumpfun_relax_concentration: true # Relax concentration requirements for Pump.fun
+  pumpfun_max_top5_pct: 70         # Allow up to 70% for bonding curve tokens
+  
+  # Migration detection
+  migration_max_age_min: 20        # Migration within 20 min = check continuity
+  migration_min_continuity: 0.60   # 60% holder overlap required
+  migration_min_depth_carry: 0.80  # New pool must have 80%+ of old depth
+  
+  # Pre-sell test (REQUIRED for all entries)
+  require_presell_test: true       # Must simulate sell before entering
+  max_presell_impact_pct: 0.006    # 0.6% max price impact on pre-sell
+  presell_amount_usd: 50           # Test selling $50 (our max position)
+  
+  # NOTE: For Pump.fun, pre-sell test uses bonding curve formula
+  pumpfun_skip_presell_test: true  # Skip for bonding curve (formula is deterministic)
+
+# ============================================================================
+# RISK SCORING & POSITION SIZING
+# ============================================================================
+# How we adjust position sizes based on risk level
+risk:
+  # Risk multipliers (position_size = base_size / multiplier)
+  low_multiplier: 1.0              # LOW risk = 100% position (20% of bankroll = $10)
+  medium_multiplier: 2.5           # MEDIUM risk = 40% position (8% of bankroll = $4)
+  high_multiplier: 5.0             # HIGH risk = 20% position (4% of bankroll = $2)
+  critical_skip: true              # CRITICAL risk = skip entirely
+  
+  # NOTE: Pump.fun tokens have different risk profile (no rug risk)
+  pumpfun_low_multiplier: 1.0      # Same as above
+  pumpfun_medium_multiplier: 2.0   # Less penalty (50% position instead of 40%)
+  pumpfun_high_multiplier: 3.0     # Less penalty (33% position instead of 20%)
+  
+  # Risk thresholds (number of warnings to trigger each level)
+  medium_threshold: 2              # 2 warnings = MEDIUM risk
+  high_threshold: 4                # 4 warnings = HIGH risk
+  critical_threshold: 6            # 6+ warnings = CRITICAL (skip)
+  
+  # Stop loss multipliers by risk (tighter stops on risky coins)
+  low_stop_multiplier: 1.0         # LOW = normal stop (-12%)
+  medium_stop_multiplier: 0.75     # MEDIUM = tighter stop (-9%)
+  high_stop_multiplier: 0.50       # HIGH = very tight stop (-6%)
+
+# (Rest of config.yaml continues with policy, execution, features, etc. - same as before)

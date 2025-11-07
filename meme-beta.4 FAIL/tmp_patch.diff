@@ -1,0 +1,64 @@
+*** Begin Patch
+*** Update File: db/integration.py
+@@
+-import asyncpg
+-from typing import List, Dict, Optional
+-import os
+-from datetime import datetime, timedelta
+-import logging
+-import json
+-from pathlib import Path
++try:
++    import asyncpg  # Async PostgreSQL driver (optional)
++except ImportError:  # pragma: no cover - optional dependency
++    asyncpg = None
++
++from typing import List, Dict, Optional
++import os
++from datetime import datetime, timedelta
++import logging
++import json
++from pathlib import Path
+@@
+-        try:
+-            self.conn = await asyncpg.connect(
+-                host=self.host,
+-                port=self.port,
+-                database=self.database,
+-                user=self.user,
+-                password=self.password,
+-                timeout=10
+-            )
+-            logger.info("\U0001f44d Database connected")
+-            self.use_file_storage = False
+-        except Exception as e:
+-            logger.warning(f"Database connection failed, using file storage: {e}")
+-            self.use_file_storage = True
+-            # Create storage file if doesn't exist
+-            if not self.storage_file.exists():
+-                self.storage_file.write_text("")
++        if asyncpg is None:
++            logger.warning("asyncpg not installed; using JSONL file storage for trades")
++            self.use_file_storage = True
++            if not self.storage_file.exists():
++                self.storage_file.write_text("")
++            return
++
++        try:
++            self.conn = await asyncpg.connect(
++                host=self.host,
++                port=self.port,
++                database=self.database,
++                user=self.user,
++                password=self.password,
++                timeout=10
++            )
++            logger.info("\U0001f44d Database connected")
++            self.use_file_storage = False
++        except Exception as e:
++            logger.warning(f"Database connection failed, using file storage: {e}")
++            self.use_file_storage = True
++            # Create storage file if doesn't exist
++            if not self.storage_file.exists():
++                self.storage_file.write_text("")
+*** End Patch

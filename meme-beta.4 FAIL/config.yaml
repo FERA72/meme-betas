@@ -1,0 +1,344 @@
+# ============================================================================
+# MEME-BETA.4 CONFIGURATION
+# ============================================================================
+# This file controls all system behavior
+# Edit values below to customize the trading strategy
+
+# ============================================================================
+# SAFETY GATES (Adaptive, Not Absolute)
+# ============================================================================
+# Instead of rejecting risky tokens, we grade them and trade smaller positions
+safety:
+  # Liquidity requirements
+  min_lp_full_confidence: 25000    # $25k LP = full confidence, normal position size
+  min_lp_medium_risk: 10000        # $10k-25k LP = medium risk, 40% position
+  min_lp_high_risk: 5000           # $5k-10k LP = high risk, 20% position
+  min_lp_absolute: 2000            # Below $2k = skip (too risky)
+  
+  # LP to Market Cap ratio (healthy range)
+  lp_mc_ratio_min: 0.20            # 20% minimum (below = risky)
+  lp_mc_ratio_ideal_min: 0.25      # 25% ideal minimum
+  lp_mc_ratio_ideal_max: 0.60      # 60% ideal maximum
+  lp_mc_ratio_max: 0.80            # 80% maximum (above = warning)
+  
+  # Token authorities (mint/freeze)
+  require_mint_revoked: false      # Don't require (just warn if active)
+  require_freeze_revoked: false    # Don't require (just warn if active)
+  authority_active_penalty: medium # Penalty level: low/medium/high
+  
+  # Tax and fees
+  max_tax_ideal: 0.05              # 5% tax or less = ideal
+  max_tax_allowed: 0.10            # 10% tax = max allowed for high momentum
+  max_tax_absolute: 0.15           # 15% = too high, skip
+  
+  # Owner/deployer holdings
+  max_owner_pct_ideal: 0.05        # 5% or less = ideal
+  max_owner_pct_warning: 0.10      # 10% = warning
+  max_owner_pct_absolute: 0.20     # 20% = too high, skip
+  
+  # Holder concentration
+  max_top5_pct_ideal: 40           # Top 5 holders own 40% or less = ideal
+  max_top5_pct_warning: 60         # Top 5 holders own 60% = warning
+  max_top5_pct_absolute: 80        # Top 5 holders own 80% = too concentrated
+  
+  # Migration detection
+  migration_max_age_min: 20        # Migration within 20 min = check continuity
+  migration_min_continuity: 0.60   # 60% holder overlap required
+  migration_min_depth_carry: 0.80  # New pool must have 80%+ of old depth
+  
+  # Pre-sell test (REQUIRED for all entries)
+  require_presell_test: true       # Must simulate sell before entering
+  max_presell_impact_pct: 0.006    # 0.6% max price impact on pre-sell
+  presell_amount_usd: 50           # Test selling $50 (our max position)
+
+# ============================================================================
+# RISK SCORING & POSITION SIZING
+# ============================================================================
+# How we adjust position sizes based on risk level
+risk:
+  # Risk multipliers (position_size = base_size / multiplier)
+  low_multiplier: 1.0              # LOW risk = 100% position (20% of bankroll = $10)
+  medium_multiplier: 2.5           # MEDIUM risk = 40% position (8% of bankroll = $4)
+  high_multiplier: 5.0             # HIGH risk = 20% position (4% of bankroll = $2)
+  critical_skip: true              # CRITICAL risk = skip entirely
+  
+  # Risk thresholds (number of warnings to trigger each level)
+  medium_threshold: 2              # 2 warnings = MEDIUM risk
+  high_threshold: 4                # 4 warnings = HIGH risk
+  critical_threshold: 6            # 6+ warnings = CRITICAL (skip)
+  
+  # Stop loss multipliers by risk (tighter stops on risky coins)
+  low_stop_multiplier: 1.0         # LOW = normal stop (-12%)
+  medium_stop_multiplier: 0.75     # MEDIUM = tighter stop (-9%)
+  high_stop_multiplier: 0.50       # HIGH = very tight stop (-6%)
+
+# ============================================================================
+# TRADING POLICY (Micro-Entry Strategy)
+# ============================================================================
+policy:
+  # Bankroll settings
+  max_position_pct: 0.20           # 20% of bankroll per position (for LOW risk)
+  max_concurrent_positions: 3      # Max 3 positions at once
+  min_position_size_usd: 2         # Minimum $2 per position
+  
+  # Micro-entry amounts (3-stage entry)
+  micro_entry_1_usd: 12            # First entry: $12
+  micro_entry_2_usd: 18            # Second entry: $18
+  micro_entry_3_usd: 20            # Third entry: $20
+  # Total: $50 (100% of $50 bankroll for LOW risk token)
+  
+  # Entry delays (seconds between each micro-entry)
+  entry_delay_1_sec: 0             # Entry 1: immediate
+  entry_delay_2_sec: 120           # Entry 2: 2 minutes later
+  entry_delay_3_sec: 240           # Entry 3: 4 minutes later
+  
+  # Entry conditions (must meet ALL to enter)
+  entry_min_price_vs_vwap: 1.0     # Price must be ≥ VWAP
+  entry_min_buy_sell_ratio: 1.5    # Buy:sell ratio ≥ 1.5
+  entry_max_spread_multiplier: 1.5 # Spread < 1.5× 1-min median
+  entry_min_unique_buyers_slope: 0 # Unique buyers slope > 0 (increasing)
+  
+  # Initial stop loss
+  initial_stop_loss_pct: 0.12      # -12% stop loss
+  initial_time_stop_min: 3         # Exit after 3 min if no net inflow
+  
+  # Scale-out ladder (take profits in stages)
+  scale_out_1_pct: 0.45            # At +45% profit
+  scale_out_1_sell_pct: 0.40       # Sell 40% of position
+  scale_out_2_pct: 1.00            # At +100% profit (2×)
+  scale_out_2_sell_pct: 0.40       # Sell another 40% of position
+  trail_remaining_pct: 0.20        # Trail final 20% of position
+  
+  # ATR trailing stop
+  atr_window_sec: 60               # Calculate ATR over 60-second windows
+  atr_multiplier: 2.0              # Trail distance = 2× ATR from high
+  atr_fallback_pct: 0.05           # If no ATR, use 5% trailing stop
+  
+  # Re-entry logic (enter again after exit if conditions met)
+  enable_reentry: true             # Allow re-entries
+  max_reentries: 2                 # Max 2 re-entries per token
+  reentry_min_higher_low: 0.02     # Price must be 2%+ above previous low
+  reentry_min_inflow_spike: 0.10   # Need 10%+ volume spike
+  reentry_max_drawdown_pct: 0.06   # Don't re-enter if down >6% from previous high
+  reentry_cooldown_sec: 180        # Wait 3 min before considering re-entry
+
+# ============================================================================
+# EXECUTION SIMULATOR (Realistic Fill Model)
+# ============================================================================
+# Models latency, slippage, failed exits, etc.
+execution:
+  # Latency model
+  latency_min_ms: 200              # Minimum 200ms latency
+  latency_max_ms: 800              # Maximum 800ms latency
+  latency_mean_ms: 450             # Mean latency
+  bundle_failure_rate: 0.05        # 5% of transactions fail to land
+  
+  # AMM impact (constant-product formula: x × y = k)
+  use_amm_impact: true             # Enable AMM price impact simulation
+  max_impact_entry_pct: 0.006      # 0.6% max impact on entry
+  max_impact_exit_pct: 0.006       # 0.6% max impact on exit
+  
+  # Dynamic slippage (scales with liquidity and volatility)
+  slippage_min_pct: 0.01           # 1% minimum slippage
+  slippage_max_pct: 0.03           # 3% maximum slippage
+  slippage_base_pct: 0.015         # 1.5% base slippage
+  slippage_liq_scaling: true       # Scale with liquidity (lower liq = higher slippage)
+  
+  # Priority fees (Jito tips)
+  use_jito_tips: true              # Model priority fees
+  jito_tip_base_lamports: 10000    # Base tip: 10k lamports (~$0.002)
+  jito_tip_normal_lamports: 50000  # Normal priority: 50k lamports (~$0.01)
+  jito_tip_high_lamports: 100000   # High priority: 100k lamports (~$0.02)
+  jito_tip_urgent_lamports: 500000 # Urgent: 500k lamports (~$0.10)
+  network_fee_lamports: 100000     # Base network fee: 0.0001 SOL (~$0.01 at $100 SOL)
+  assumed_sol_price_usd: 100       # Used to convert lamports to USD for fees
+  
+  # Failed exit detection
+  check_exit_routes: true          # Check if exits would succeed
+  min_route_depth_usd: 300         # Minimum $300 depth to count as viable route
+  require_recent_sells: true       # Must see recent successful sells
+  recent_sell_window_min: 5        # Within last 5 minutes
+  
+  # LP change cooldown
+  lp_cooldown_sec: 90              # Wait 90 sec after LP mint/burn
+  lp_drain_threshold_pct: 0.30     # 30% LP drain = exit immediately
+  
+  # Pre-sell test before entry
+  presell_test_required: true      # Must pass pre-sell test
+  presell_test_amount_usd: 50      # Test amount
+  presell_max_impact: 0.006        # Max 0.6% impact
+
+# ============================================================================
+# FEATURE ENGINEERING (Advanced)
+# ============================================================================
+features:
+  # Smart-wallet graph
+  smart_wallet_lookback_days: 30       # Look back 30 days for wallet history
+  smart_wallet_min_trades: 10          # Min 10 trades to count as "smart"
+  smart_wallet_min_pnl_zscore: 0.5     # Min PnL z-score of 0.5
+  smart_wallet_edge_window_sec: 600    # 10-minute window for edges
+  
+  # Swap entropy (volume authenticity)
+  swap_entropy_window_sec: 30          # Calculate entropy per 30-second window
+  swap_entropy_min_swaps: 5            # Need at least 5 swaps
+  entropy_rising_threshold: 0.1        # 10% increase = "rising entropy"
+  
+  # Tip pressure (Jito/priority fees)
+  tip_pressure_percentile: 0.95        # 95th percentile of tips
+  tip_pressure_window_min: 1           # Per 1-minute window
+  tip_spike_threshold: 2.0             # 2× median = "spike"
+  
+  # AMM invariant sensitivity
+  amm_test_amount_usd: 50              # Test impact with $50 trade
+  amm_base_impact_threshold: 0.006     # 0.6% base threshold
+  amm_size_scaling: true               # Scale position size if impact high
+  
+  # Holder topology
+  holder_topology_window: 150          # Analyze first 150 holders
+  holder_gini_calculate: true          # Calculate Gini index
+  holder_clustering_calculate: true    # Calculate clustering coefficient
+  holder_buytime_skew_window_min: 10   # Analyze buy-time skew (10 min)
+  
+  # Deployer lineage
+  deployer_history_days: 90            # Check 90 days of deployer history
+  deployer_rug_penalty: -20            # -20 points per previous rug
+  deployer_win_bonus: +5               # +5 points per previous win
+  deployer_neutral_score: 50           # Neutral score (no history)
+  
+  # Route health
+  route_check_enabled: true            # Check exit routes
+  route_min_depth_usd: 300             # $300 min depth
+  route_count_bonus: 5                 # +5 points per additional route
+  route_recent_sells_required: true    # Must see recent sells
+  
+  # Migration detection
+  migration_check_enabled: true        # Check for migrations
+  migration_lp_burn_window_min: 20     # LP burn within 20 min
+  migration_min_holder_continuity: 0.60 # 60% holders must continue
+  migration_min_depth_ratio: 0.80      # New pool ≥ 80% old depth
+  migration_momentum_carry_required: true # Momentum must continue
+  
+  # Spread/latency regime
+  spread_median_window_min: 1          # 1-minute median for comparison
+  spread_regime_threshold: 1.5         # 1.5× median = "high spread"
+  latency_block_to_swap_track: true    # Track block-to-swap latency
+
+# ============================================================================
+# RANKER (ML Model)
+# ============================================================================
+ranker:
+  # Model selection
+  model_type: xgboost              # xgboost or lightgbm
+  
+  # Training parameters
+  max_depth: 6                     # Tree depth
+  n_estimators: 100                # Number of trees
+  learning_rate: 0.1               # Learning rate
+  min_child_weight: 3              # Min samples per leaf
+  subsample: 0.8                   # Row subsampling
+  colsample_bytree: 0.8            # Column subsampling
+  
+  # Ranking parameters
+  objective: rank:pairwise         # Pairwise ranking loss
+  eval_metric: ndcg@10             # NDCG @ 10
+  optimize_for: top_k_precision    # Optimize for top-K
+  
+  # Prediction horizons (hours)
+  horizons: [2, 6, 24]             # Predict max return at 2h, 6h, 24h
+  
+  # Target multipliers
+  target_2x: 2.0                   # Binary target: did it 2×?
+  target_5x: 5.0                   # Binary target: did it 5×?
+  
+  # Calibration
+  use_isotonic_calibration: true   # Calibrate probabilities
+  calibration_bins: 10             # Number of calibration bins
+  
+  # Inference
+  top_k_forward: 10                # Forward top-10 tokens per window
+  window_duration_min: 10          # 10-minute windows
+  min_confidence: 0.60             # 60% min confidence to forward
+  
+  # SHAP explainability
+  use_shap: true                   # Generate SHAP values
+  shap_top_features: 5             # Show top 5 contributing features
+  shap_save_plots: true            # Save SHAP plots
+
+# ============================================================================
+# EVALUATOR (Backtesting)
+# ============================================================================
+evaluator:
+  # Backtest settings
+  use_realistic_fills: true        # Use execution simulator
+  include_failed_exits: true       # Model failed exit scenarios
+  model_sandwich_attacks: false    # Model MEV sandwiches (advanced)
+  
+  # Metrics to track
+  track_sharpe: true               # Sharpe ratio
+  track_sortino: true              # Sortino ratio
+  track_max_drawdown: true         # Max drawdown
+  track_win_rate: true             # Win rate
+  track_profit_factor: true        # Profit factor
+  track_avg_win_loss: true         # Avg win/loss
+  
+  # Report generation
+  save_equity_curve: true          # Save equity curve plot
+  save_trade_log: true             # Save detailed trade log
+  save_shap_analysis: true         # Save SHAP feature importance
+  report_format: html              # html, pdf, or txt
+
+# ============================================================================
+# DISCORD NOTIFICATIONS (Optional)
+# ============================================================================
+discord:
+  enabled: false                   # Enable Discord notifications
+  webhook_url: ""                  # REPLACE_ME with your webhook URL
+  
+  # What to post
+  post_entries: true               # Post when entering trades
+  post_exits: true                 # Post when exiting trades
+  post_winner_candidates: true     # Post exceptional opportunities
+  post_daily_summary: true         # Post daily summary
+  
+  # Embed customization
+  include_chart: true              # Include DexScreener chart
+  include_shap: true               # Include SHAP explanation
+  color_by_risk: true              # Color by risk level
+  show_smart_money: true           # Show smart-money signals
+
+# ============================================================================
+# LOGGING
+# ============================================================================
+logging:
+  level: INFO                      # DEBUG, INFO, WARNING, ERROR
+  save_to_file: true               # Save logs to file
+  log_file: logs/beta4.log         # Log file path
+  max_file_size_mb: 10             # Max log file size
+  backup_count: 5                  # Number of backup logs
+  
+  # What to log
+  log_feature_extraction: false    # Log detailed feature extraction (verbose)
+  log_ranker_decisions: true       # Log ranker predictions
+  log_policy_decisions: true       # Log entry/exit decisions
+  log_execution_details: true      # Log execution simulator results
+  log_risk_scoring: true           # Log risk scoring details
+
+# ============================================================================
+# DATABASE
+# ============================================================================
+database:
+  # These are read from .env file, but defaults can be set here
+  host: localhost                  # Database host
+  port: 5432                       # PostgreSQL port
+  name: beta4_trading              # Database name
+  user: postgres                   # REPLACE_ME
+  password: ""                     # REPLACE_ME (use .env instead!)
+  
+  # Connection pool
+  min_connections: 2               # Min connections in pool
+  max_connections: 10              # Max connections in pool
+  
+  # Data retention
+  keep_features_days: 90           # Keep feature data for 90 days
+  keep_trades_days: 365            # Keep trade history for 1 year
+  keep_logs_days: 30               # Keep logs for 30 days

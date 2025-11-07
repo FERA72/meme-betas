@@ -1,0 +1,20 @@
+﻿*** Begin Patch
+*** Update File: live_engine/price_fetcher.py
+@@
+                 if price is not None:
+                     result = {
+                         'price_usd': price,
+                         'liquidity_usd': float(liquidity_data.get("usd", 0)),
+                         'volume_24h': float(volume_data.get("h24", 0)),
+                         'volume_6h': float(volume_data.get("h6", 0)),
+                         'volume_1h': float(volume_data.get("h1", 0)),
+                         'price_change_24h': float(price_change.get("h24", 0)),
+                         'price_change_6h': float(price_change.get("h6", 0)),
+                         'price_change_1h': float(price_change.get("h1", 0)),
+                         'dex_id': best_pair.get("dexId", ""),
+                         'pair_address': best_pair.get("pairAddress", ""),
+                         'chain_id': best_pair.get("chainId", "")
+                     }
++                    self._dex_no_pair_logged.discard(mint)
+                     return result
+*** End Patch

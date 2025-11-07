@@ -1,0 +1,63 @@
+# Update to cli.py - Add Pump.fun scanner command
+
+# Add this to the cmd_scan function in cli.py:
+
+def cmd_scan_pumpfun(args):
+    """Run Pump.fun scanner (bonding curve tokens)"""
+    print("🎪 Starting Pump.fun Scanner...")
+    print("=" * 80)
+    
+    load_dotenv()
+    helius_key = os.getenv('HELIUS_API_KEY')
+    
+    if not helius_key:
+        print("❌ Error: HELIUS_API_KEY not set in .env")
+        print("\nSet it in .env file:")
+        print("HELIUS_API_KEY=your_key_here")
+        print("\nGet key from: https://helius.dev")
+        return 1
+    
+    print(f"\n🎯 Target: Pump.fun bonding curve tokens (PRE-POOL!)")
+    print(f"📊 Sweet spot: 10-40% curve progress")
+    print(f"💰 Bankroll focused: Early entry, high upside")
+    print()
+    print("Press Ctrl+C to stop")
+    print()
+    
+    try:
+        import asyncio
+        from scanner.pumpfun_scanner import PumpFunScanner
+        
+        scanner = PumpFunScanner(helius_api_key=helius_key)
+        asyncio.run(scanner.run())
+        
+        return 0
+        
+    except KeyboardInterrupt:
+        print("\n\n⏸️  Scanner stopped by user")
+        return 0
+    except Exception as e:
+        print(f"\n❌ Scanner failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return 1
+
+
+# Then add to the subparsers section:
+
+# scan_pumpfun command (NEW!)
+parser_scan_pumpfun = subparsers.add_parser(
+    'scan_pumpfun', 
+    help='Run Pump.fun scanner (bonding curve tokens)'
+)
+
+# And add to commands dict:
+
+commands = {
+    'init_db': cmd_init_db,
+    'run': cmd_run,
+    'scan': cmd_scan,
+    'scan_pumpfun': cmd_scan_pumpfun,  # NEW!
+    'trade': cmd_trade,
+    # ... rest of commands
+}

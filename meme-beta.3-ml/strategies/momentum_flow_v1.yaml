@@ -1,0 +1,223 @@
+# STRATEGY: Momentum Breakout + Buy Flow Surge
+# Captures early momentum moves with strong buy pressure
+
+meta:
+  name: "momentum_flow_v1"
+  version: "1.0.0"
+  author: "beta3_ml"
+  description: "Enters on 5m breakouts with RSI oversold + buy flow spike + LP growth"
+  tags: ["momentum", "breakout", "flow", "short_term"]
+
+feature_defs:
+  # Price action features
+  - name: "breakout_5m"
+    type: "price_action"
+    params:
+      window: 5
+      threshold: 1.02  # 2% above recent high
+    formula: "price.close > max(price.high[-5:])"
+    
+  - name: "rsi_14"
+    type: "technical"
+    params:
+      window: 14
+      
+  # Volume/flow features  
+  - name: "buy_flow_spike"
+    type: "microstructure"
+    params:
+      window: 3  # Last 3 minutes
+      threshold: 0.95  # 95th percentile
+    formula: "volume.buy[-3:] > percentile(volume.buy[-60:], 95)"
+    
+  - name: "buy_sell_ratio"
+    type: "microstructure"
+    params:
+      window: 5
+    formula: "sum(volume.buy[-5:]) / max(sum(volume.sell[-5:]), 1)"
+    
+  # Liquidity features
+  - name: "lp_growth_1h"
+    type: "liquidity"
+    params:
+      window: 60
+    formula: "pct_change(liquidity.usd, 60)"
+    
+  - name: "fdv_liq_ratio"
+    type: "liquidity"
+    formula: "liquidity.fdv / liquidity.usd"
+    
+  # Whale activity
+  - name: "whale_net_inflow_5m"
+    type: "whale"
+    params:
+      window: 5
+    formula: "sum(whale.net_flow[-5:])"
+
+signals:
+  # Entry conditions for LONG
+  entry_long:
+    - condition: "breakout_5m"
+      confidence: 0.7
+      required: true
+      
+    - condition: "rsi_14 < 30"
+      confidence: 0.8
+      required: false  # Nice to have but not required
+      
+    - condition: "buy_flow_spike"
+      confidence: 0.9
+      required: true
+      
+    - condition: "buy_sell_ratio > 1.5"
+      confidence: 0.75
+      required: true
+      
+    - condition: "lp_growth_1h > 0.10"  # LP grew 10%+ in last hour
+      confidence: 0.6
+      required: false
+      
+    - condition: "whale_net_inflow_5m > 500"  # Net whale buying
+      confidence: 0.7
+      required: false
+
+  # Exit conditions for LONG
+  exit_long:
+    - condition: "rsi_14 > 70"  # Overbought
+      confidence: 0.8
+      required: false
+      
+    - condition: "buy_sell_ratio < 0.8"  # Selling pressure
+      confidence: 0.85
+      required: false
+      
+    - condition: "volume.total < avg(volume.total, 20) * 0.5"  # Volume dried up
+      confidence: 0.7
+      required: false
+      
+  # Pre-flight filters (must all pass)
+  filters:
+    - condition: "liquidity.usd > 5000"
+      reason: "Insufficient liquidity"
+      
+    - condition: "fdv_liq_ratio < 100"
+      reason: "FDV/Liq ratio too high (likely overvalued)"
+      
+    - condition: "liquidity.age_min < 30"
+      reason: "Pool too old for momentum play"
+      
+    - condition: "not rug_signals.detected"
+      reason: "Rug pull signals detected"
+
+entries:
+  mode: "aggressive"  # Enter immediately on signal
+  min_confidence: 0.65  # Need 65%+ combined confidence
+  entry_delay: 0  # No delay
+  max_entries_per_hour: 5  # Max 5 entries per hour
+  cooldown_after_exit: 180  # 3 minutes before re-entering same mint
+  require_volume_spike: true
+  require_liquidity_min: 5000
+
+exits:
+  mode: "trailing"  # Use trailing stop
+  
+  # Targets
+  take_profit_pct: 30.0  # Take 30% profit
+  stop_loss_pct: 8.0  # Stop at 8% loss
+  
+  # Trailing stop
+  trailing_stop_activation: 15.0  # Activate after 15% gain
+  trailing_stop_distance: 8.0  # Trail 8% from peak
+  
+  # Time limit
+  max_hold_time: 30  # Max 30 minutes (momentum fades fast)
+  
+  # Also use exit signals
+  use_exit_signals: true
+  
+  # Partial exits (scale out)
+  partial_exits:
+    - target_pct: 15.0  # At 15% gain
+      exit_pct: 33.3  # Exit 1/3
+    - target_pct: 25.0  # At 25% gain
+      exit_pct: 50.0  # Exit half of remaining
+
+risk:
+  max_position_size: 0.10  # Max 10% of bankroll per trade
+  max_concurrent_positions: 3  # Max 3 open at once
+  max_daily_loss: 0.15  # Stop if lose 15% in a day
+  max_drawdown: 0.25  # Pause if 25% down from peak
+  max_position_exposure: 0.25  # Max 25% of bankroll at risk total
+  stop_loss_pct: 8.0  # Stop loss percentage
+  
+  min_reward_risk_ratio: 2.0  # Need 2:1 R:R minimum
+  max_slippage_pct: 2.0  # Max 2% slippage
+  
+  min_liquidity_usd: 5000
+  max_impact_pct: 3.0  # Max 3% price impact
+  
+  rug_detection: true
+  circuit_breaker_enabled: true
+
+position_sizing:
+  method: "confidence_scaled"  # Scale by signal confidence
+  base_size_pct: 0.08  # Base 8% position
+  min_size_pct: 0.03  # Min 3%
+  max_size_pct: 0.10  # Max 10%
+  scale_with_confidence: true  # Bigger size on higher confidence
+
+cooldowns:
+  min_time_between_trades: 60  # 1 minute between any trades
+  per_mint_cooldown: 180  # 3 minutes before re-entering same mint
+  after_loss_cooldown: 120  # 2 minutes after loss
+  after_stop_loss_cooldown: 300  # 5 minutes after stop loss
+
+slippage:
+  model: "adaptive"  # Adjust based on liquidity
+  adaptive_liquidity_factor: 0.001  # Slippage = factor * (size / liquidity)
+  max_allowed_pct: 2.5
+  reject_on_excess: true
+
+execution:
+  order_type: "market"  # Fast execution for momentum
+  prefer_dex: ["raydium", "orca"]
+  max_hops: 2
+
+eval_metrics:
+  primary: "sharpe_ratio"
+  objectives:
+    - metric: "sharpe_ratio"
+      weight: 0.4
+      target: 1.5
+    - metric: "win_rate"
+      weight: 0.3
+      target: 0.55
+    - metric: "profit_factor"
+      weight: 0.3
+      target: 1.8
+      
+  thresholds:
+    min_sharpe: 1.2
+    max_drawdown: 0.25
+    min_win_rate: 0.50
+    min_profit_factor: 1.5
+    max_exposure_pct: 0.30
+
+ablation_tests:
+  variants:
+    - name: "no_rsi_filter"
+      modify:
+        signals.entry_long:
+          - remove_condition: "rsi_14 < 30"
+      allocation: 0.15
+      
+    - name: "tighter_stops"
+      modify:
+        exits.stop_loss_pct: 5.0
+        exits.trailing_stop_distance: 5.0
+      allocation: 0.15
+      
+    - name: "longer_hold"
+      modify:
+        exits.max_hold_time: 60
+      allocation: 0.10
